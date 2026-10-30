@@ -27,7 +27,7 @@ router.get("/grupos/busca/nome", procurarPorNomeGeral);
 router.get("/grupos/busca/quantidade/:num", buscarPorQuantidade);
 
 // CRUD
-router.post("/grupos", criarGrupo);
+router.post("/grupos", autenticar, criarGrupo);
 router.get("/grupos", listarGrupos);
 router.get("/grupos/minhas-divisoes", autenticar, listarMinhasDivisoes);
 router.post("/grupos/:id/participar", autenticar, participarGrupo);

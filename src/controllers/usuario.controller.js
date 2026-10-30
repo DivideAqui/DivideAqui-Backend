@@ -14,6 +14,28 @@ function converterDataBR(dataBR) {
   return new Date(`${ano}-${mes}-${dia}`);
 }
 
+function validarCPFDigitos(cpf) {
+  const numeros = String(cpf).replace(/\D/g, "");
+
+  if (numeros.length !== 11) return false;
+  if (/^(\d)\1{10}$/.test(numeros)) return false;
+
+  const calcularDigito = (base, pesoInicial) => {
+    let soma = 0;
+    for (let i = 0; i < base.length; i++) {
+      soma += Number(base[i]) * (pesoInicial - i);
+    }
+    const resto = (soma * 10) % 11;
+    return resto === 10 ? 0 : resto;
+  };
+
+  const digito1 = calcularDigito(numeros.slice(0, 9), 10);
+  if (digito1 !== Number(numeros[9])) return false;
+
+  const digito2 = calcularDigito(numeros.slice(0, 10), 11);
+  return digito2 === Number(numeros[10]);
+}
+
 async function criarUsuarios(req, res) {
   try {
     const { name, email, cpf, password, telefone, data_nasc } = req.body;
@@ -236,6 +258,7 @@ async function atualizarUsu(req, res) {
       email,
       password,
       telefone,
+      cpf,
       avali,
       data_nasc,
       descri,
@@ -276,6 +299,44 @@ async function atualizarUsu(req, res) {
 }
 
     if (descri !== undefined) data.usu_descricao = descri;
+
+    // CPF: só pode ser cadastrado uma vez, enquanto estiver vazio.
+    if (cpf !== undefined) {
+      const cpfLimpo = String(cpf).replace(/\D/g, "");
+
+      if (!validarCPFDigitos(cpfLimpo)) {
+        return res.status(400).json({
+          error: "CPF inválido",
+        });
+      }
+
+      if (existeUsu.usu_cpf) {
+        return res.status(400).json({
+          error: "O CPF já foi cadastrado e não pode ser alterado.",
+        });
+      }
+
+      const cpfFormatado = cpfLimpo.replace(
+        /(\d{3})(\d{3})(\d{3})(\d{2})/,
+        "$1.$2.$3-$4"
+      );
+
+      const cpfEmUso = await prisma.usuario.findFirst({
+        where: {
+          usu_id: { not: usuarioId },
+          OR: [{ usu_cpf: cpfLimpo }, { usu_cpf: cpfFormatado }],
+        },
+        select: { usu_id: true },
+      });
+
+      if (cpfEmUso) {
+        return res.status(400).json({
+          error: "CPF já cadastrado!",
+        });
+      }
+
+      data.usu_cpf = cpfFormatado;
+    }
 
     // hash de senha cheio de odio
     // Atualiza a senha com hash
@@ -333,6 +394,12 @@ async function compararSenha(req, res) {
       return res.status(404).json({
         erro: "Usuário não encontrado"
       });
+    }
+
+    // Contas criadas via Google não possuem senha definida.
+    // Indicamos isso ao frontend para ele ativar o fluxo de "primeira senha".
+    if (!user.usu_senha) {
+      return res.status(200).json({ semSenha: true });
     }
 
     const comparar = await bcrypt.compare(password, user.usu_senha);

@@ -41,17 +41,34 @@ async function criarGrupo(req, res) {
     }
 
     const detalhes = req.body.detalhes ?? {};
-    const creatorId = req.body.gru_criador_id === undefined ? null : Number(req.body.gru_criador_id);
+
+    // O criador é identificado pelo token, não pelo corpo da requisição,
+    // e precisa ter CPF cadastrado para criar divisões.
+    const usuarioIdToken = req.usuario?.id ?? req.usuario?.sub;
+
+    if (!usuarioIdToken || !/^\d+$/.test(String(usuarioIdToken))) {
+      return res.status(401).json({ erro: "Usuário não autenticado." });
+    }
+
+    const usuarioCriador = await prisma.usuario.findUnique({
+      where: { usu_id: Number(String(usuarioIdToken)) },
+      select: { usu_id: true, usu_cpf: true },
+    });
+
+    if (!usuarioCriador) {
+      return res.status(401).json({ erro: "Usuário não autenticado." });
+    }
+
+    if (!usuarioCriador.usu_cpf) {
+      return res.status(403).json({
+        erro: "Complete o cadastro do seu CPF para criar divisões.",
+      });
+    }
+
+    const creatorId = usuarioCriador.usu_id;
     const creatorName = typeof req.body.gru_criador_nome === "string"
       ? req.body.gru_criador_nome.trim().slice(0, 50)
       : "";
-    if (creatorId !== null && (!Number.isInteger(creatorId) || creatorId < 1)) {
-      return res.status(400).json({ erro: "ID do criador inválido." });
-    }
-    if (creatorId !== null) {
-      const creatorExists = await prisma.usuario.findUnique({ where: { usu_id: creatorId }, select: { usu_id: true } });
-      if (!creatorExists) return res.status(400).json({ erro: "Usuário criador não encontrado." });
-    }
 
     const itensRecebidos = req.body.itens ?? [];
     if (!Array.isArray(itensRecebidos)) {
@@ -328,6 +345,22 @@ async function participarGrupo(req, res) {
     }
 
     const userId = BigInt(usuarioId);
+
+    // Exigir CPF cadastrado para participar de divisões
+    const usuarioAtual = await prisma.usuario.findUnique({
+      where: { usu_id: Number(String(usuarioId)) },
+      select: { usu_cpf: true },
+    });
+
+    if (!usuarioAtual) {
+      return res.status(404).json({ erro: "Usuário não encontrado." });
+    }
+
+    if (!usuarioAtual.usu_cpf) {
+      return res.status(403).json({
+        erro: "Complete o cadastro do seu CPF para participar das divisões.",
+      });
+    }
 
     // Buscar o grupo com suas informações
     const grupo = await prisma.grupo.findUnique({
