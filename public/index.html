@@ -22,20 +22,41 @@
 
       <section class="card2">
         <p class="text-block">
-          Abaixo estão as Rotas Públicas já configuradas no backend. O conteúdo
-          desta página não inclui APIs fictícias, apenas a documentação das
-          rotas reais.
+          Abaixo estão todas as rotas já configuradas no backend. ◒ indica
+          rota que exige autenticação via token JWT no header
+          <code>Authorization</code>. O conteúdo desta página não inclui APIs
+          fictícias, apenas a documentação das rotas reais.
         </p>
+
         <h2 class="section-title">Rotas Disponíveis</h2>
+
+        <h3 class="section-subtitle">Rotas de Usuário / Auth</h3>
         <div class="routes">
           <div class="route-group">
             <span class="badge post">POST</span>
             <div class="route-items">
               <div class="route-item">
-                <strong>POST /Cadastro</strong> — Cadastro de usuários.
+                <strong>POST /Cadastro</strong> — Cadastro de usuários. Body:
+                <code>{ name, email, cpf, password, telefone, data_nasc
+                (DD/MM/AAAA) }</code>. Valida e-mail/CPF duplicados e retorna
+                o token JWT.
               </div>
               <div class="route-item">
-                <strong>POST /Login</strong> — Login de usuários.
+                <strong>POST /Login</strong> — Login de usuários. Body:
+                <code>{ password, email? , cpf? }</code> (e-mail ou CPF).
+                Retorna o token JWT.
+              </div>
+              <div class="route-item">
+                <strong>POST /auth/google</strong> — Login/cadastro com conta
+                Google. Body: <code>{ accessToken }</code> ou
+                <code>{ idToken }</code>. Cria o usuário se não existir e
+                retorna o token JWT.
+              </div>
+              <div class="route-item">
+                <strong>POST /senhaCompare/:id</strong> — Compara a senha
+                informada com a senha do usuário. Body:
+                <code>{ password }</code>. Retorna
+                <code>{ semSenha: true }</code> para contas criadas via Google.
               </div>
             </div>
           </div>
@@ -45,30 +66,60 @@
             <div class="route-items">
               <div class="route-item">
                 <strong>GET /</strong> — Interface de apresentação do backend e
-                documentação básica.
+                documentação básica (esta página).
               </div>
               <div class="route-item">
                 <strong>GET /usuario/:user_id</strong> — Buscar cadastro de
-                usuários pelo ID específico.
+                usuário pelo ID específico (inclui média e quantidade de
+                avaliações).
               </div>
               <div class="route-item">
-                <strong>GET /usuarioid</strong> — Buscar cadastro de usuários
-                pelo ID geral.
+                <strong>GET /usuario/:user_id/avaliacao</strong> — Retorna a
+                média e a quantidade de avaliações do usuário.
               </div>
               <div class="route-item">
-                <strong>GET /perfil</strong> — Retorna os dados do usuário
-                autenticado (requer token JWT).
+                <strong>GET /usuarioid</strong> — Listar todos os usuários
+                cadastrados (com média de avaliações de cada um).
+              </div>
+              <div class="route-item">
+                <strong>GET /perfil</strong> ◒ — Retorna os dados do token JWT
+                do usuário autenticado.
               </div>
             </div>
           </div>
 
-          <h3 class="section-subtitle">Rotas de Grupo</h3>
+          <div class="route-group">
+            <span class="badge patch">PATCH</span>
+            <div class="route-items">
+              <div class="route-item">
+                <strong>PATCH /usuarioatualizar/:id</strong> ◒ — Atualiza o
+                usuário (envie apenas os campos a alterar: name, email,
+                senha, telefone, data_nasc, descri, foto). O CPF só pode ser
+                cadastrado uma vez, enquanto estiver vazio.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <h3 class="section-subtitle">Rotas de Divisão / Grupo</h3>
+        <div class="routes">
           <div class="route-group">
             <span class="badge post">POST</span>
             <div class="route-items">
               <div class="route-item">
-                <strong>POST /grupos</strong> — Criar novo grupo.
-                <div class="muted">Exemplo body JSON: { "gru_num_part": 3, "lid_id": 1, "cat_id": 2 }</div>
+                <strong>POST /grupos</strong> ◒ — Criar nova divisão/grupo.
+                Body básico:
+                <code>{ gru_num_part, cat_id, gru_nome, gru_descricao,
+                gru_visibilidade, gru_cor, gru_icone, men_id?, itens? }</code>.
+                Detalhes por categoria: streaming (<code>detalhes.str_plano,
+                str_telas, str_valor</code>) e viagem
+                (<code>detalhes.via_partida, via_destino, via_data_inicio,
+                via_data_fim</code>). Exige CPF cadastrado no perfil.
+              </div>
+              <div class="route-item">
+                <strong>POST /grupos/:id/participar</strong> ◒ — Entrar no
+                grupo indicado por <code>:id</code>. Verifica vagas,
+                visibilidade e participação duplicada. Exige CPF cadastrado.
               </div>
             </div>
           </div>
@@ -77,10 +128,10 @@
             <span class="badge get">GET</span>
             <div class="route-items">
               <div class="route-item"><strong>GET /grupos</strong> — Lista todos os grupos.</div>
+              <div class="route-item"><strong>GET /grupos/minhas-divisoes</strong> ◒ — Lista as divisões em que o usuário autenticado participa.</div>
               <div class="route-item"><strong>GET /grupos/:id</strong> — Busca grupo por ID.</div>
-              <div class="route-item"><strong>GET /grupos/busca/categoria?nome=...</strong> — Busca grupos pela categoria (LIKE).</div>
-              <div class="route-item"><strong>GET /grupos/busca/lider?nome=...</strong> — Busca grupos pelo nome do criador (LIKE).</div>
-              <div class="route-item"><strong>GET /grupos/busca/nome?nome=...</strong> — Busca geral por nome (procura em categoria e criador, usa LIKE).</div>
+              <div class="route-item"><strong>GET /grupos/busca/categoria?nome=...</strong> — Busca grupos pela categoria (LIKE, case-insensitive).</div>
+              <div class="route-item"><strong>GET /grupos/busca/nome?nome=...</strong> — Busca grupos pelo nome da categoria (LIKE).</div>
               <div class="route-item"><strong>GET /grupos/busca/quantidade/:num</strong> — Busca grupos por quantidade de participantes (igual).</div>
             </div>
           </div>
@@ -88,20 +139,127 @@
           <div class="route-group">
             <span class="badge put">PUT</span>
             <div class="route-items">
-              <div class="route-item"><strong>PUT /grupos/:id</strong> — Atualiza um grupo (envie apenas os campos a alterar).</div>
+              <div class="route-item">
+                <strong>PUT /grupos/:id</strong> — Atualiza um grupo (envie
+                apenas os campos a alterar).
+              </div>
             </div>
           </div>
 
           <div class="route-group">
             <span class="badge delete">DELETE</span>
             <div class="route-items">
-              <div class="route-item"><strong>DELETE /grupos/:id</strong> — Remove um grupo.</div>
+              <div class="route-item">
+                <strong>DELETE /grupos/:id</strong> — Remove um grupo.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <h3 class="section-subtitle">Rotas de Avaliação</h3>
+        <div class="routes">
+          <div class="route-group">
+            <span class="badge post">POST</span>
+            <div class="route-items">
+              <div class="route-item">
+                <strong>POST /avaliacoes</strong> ◒ — Cria avaliação. Body:
+                <code>{ ava_nota (1 a 5), ava_avaliado, ava_descricao? (máx.
+                200) }</code>. O avaliador vem do token; exige grupo em comum
+                e não permite avaliar duplicado ou a si mesmo.
+              </div>
+            </div>
+          </div>
+
+          <div class="route-group">
+            <span class="badge get">GET</span>
+            <div class="route-items">
+              <div class="route-item">
+                <strong>GET /avaliacoes/:user_id/media</strong> ◒ — Média e
+                quantidade de avaliações recebidas pelo usuário.
+              </div>
+              <div class="route-item">
+                <strong>GET /avaliacoes/:user_id</strong> ◒ — Lista as
+                avaliações recebidas pelo usuário (com dados do avaliador).
+              </div>
+            </div>
+          </div>
+
+          <div class="route-group">
+            <span class="badge delete">DELETE</span>
+            <div class="route-items">
+              <div class="route-item">
+                <strong>DELETE /avaliacoes/:id</strong> ◒ — Exclui uma
+                avaliação. Somente o avaliador pode excluí-la.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <h3 class="section-subtitle">Rotas de Notificações</h3>
+        <div class="routes">
+          <div class="route-group">
+            <span class="badge get">GET</span>
+            <div class="route-items">
+              <div class="route-item">
+                <strong>GET /notificacoes</strong> ◒ — Lista paginada das
+                notificações do usuário (query: <code>?page=1&amp;limit=20</code>,
+                limite de 50).
+              </div>
+              <div class="route-item">
+                <strong>GET /notificacoes/nao-lidas</strong> ◒ — Retorna a
+                contagem de notificações não lidas.
+              </div>
+            </div>
+          </div>
+
+          <div class="route-group">
+            <span class="badge patch">PATCH</span>
+            <div class="route-items">
+              <div class="route-item">
+                <strong>PATCH /notificacoes/marcar-todas</strong> ◒ — Marca
+                todas as notificações do usuário como lidas.
+              </div>
+              <div class="route-item">
+                <strong>PATCH /notificacoes/:id/lida</strong> ◒ — Marca uma
+                notificação específica como lida. Só o dono pode marcá-la.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <h3 class="section-subtitle">Rotas de Histórico</h3>
+        <div class="routes">
+          <div class="route-group">
+            <span class="badge get">GET</span>
+            <div class="route-items">
+              <div class="route-item">
+                <strong>GET /historico</strong> ◒ — Histórico financeiro do
+                usuário logado (grupo, valor, vencimento e status da
+                mensalidade).
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <h3 class="section-subtitle">Rotas de Chat (IA)</h3>
+        <div class="routes">
+          <div class="route-group">
+            <span class="badge post">POST</span>
+            <div class="route-items">
+              <div class="route-item">
+                <strong>POST /api/chat</strong> ◒ — Conversa com o assistente
+                Divide A.i (Gemini). Body:
+                <code>{ mensagem (máx. 1000), historico? }</code>. Limite de 5
+                mensagens por minuto. Pode retornar
+                <code>{ reply, navigate: { path, label } }</code> com sugestão
+                de navegação.
+              </div>
             </div>
           </div>
         </div>
       </section>
     </main>
 
-    <footer>Backend ativo.</footer>
+    <footer>Backend ativo na porta 3344.</footer>
   </body>
 </html>

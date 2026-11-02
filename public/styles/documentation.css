@@ -137,6 +137,30 @@ body {
   color: var(--preto);
 }
 
+.badge.put {
+  background: var(--azul-claro);
+  color: var(--branco);
+}
+
+.badge.patch {
+  background: var(--verde-escuro);
+  color: var(--preto);
+}
+
+.badge.delete {
+  background: var(--preto);
+  color: var(--verde-claro);
+  border: 1px solid var(--verde-claro);
+}
+
+code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 0.9em;
+  word-break: break-word;
+}
+
 .route-items {
   display: flex;
   flex-direction: column;
