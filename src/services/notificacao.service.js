@@ -23,6 +23,21 @@ const TIPOS_NOTIFICACAO = {
     icone: "created",
     cor: "#79C734",
   },
+  SOLICITACAO_PARTICIPACAO: {
+    titulo: "Solicitação de participação",
+    icone: "solicitacao",
+    cor: "#053CC8",
+  },
+  SOLICITACAO_APROVADA: {
+    titulo: "Solicitação aprovada",
+    icone: "aprovada",
+    cor: "#3BC25A",
+  },
+  SOLICITACAO_REJEITADA: {
+    titulo: "Solicitação recusada",
+    icone: "rejeitada",
+    cor: "#E05252",
+  },
 };
 
 /**

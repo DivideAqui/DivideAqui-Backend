@@ -1,6 +1,19 @@
 const prisma = require("../libs/prisma.js");
 const { Prisma } = require("@prisma/client");
 const { criarNotificacao } = require("../services/notificacao.service.js");
+const { validarSenhaGrupo } = require("../utils/senhaConvite.js");
+
+/** Calcula as vagas disponíveis de um grupo com include de participacoes + stream. */
+function calcularVagas(grupo) {
+  const participationCount = grupo.participacoes?.length ?? 0;
+  const creatorIsParticipant = grupo.gru_criador_id != null;
+  const memberCount = Math.max(1, participationCount + (creatorIsParticipant ? 0 : 1));
+  const configuredCapacity = Math.max(memberCount, grupo.gru_num_part ?? grupo.gru_num_vagas ?? memberCount);
+  const maxParticipants = grupo.stream?.[0]?.str_telas == null
+    ? configuredCapacity
+    : Math.min(configuredCapacity, grupo.stream[0].str_telas);
+  return Math.max(0, maxParticipants - memberCount);
+}
 
 function formatResult(result) {
   return JSON.parse(
@@ -386,9 +399,12 @@ async function participarGrupo(req, res) {
       return res.status(400).json({ erro: "Você já participa deste grupo." });
     }
 
-    // Verificar se o grupo é privado
+    // Verificar se o grupo é privado (liberado com a senha de convite)
     if (grupo.gru_visibilidade === false) {
-      return res.status(403).json({ erro: "Este grupo é privado. Solicite participação ao líder." });
+      const senhaInformada = req.body?.senha;
+      if (!validarSenhaGrupo(senhaInformada, grupoId)) {
+        return res.status(403).json({ erro: "Este grupo é privado. Solicite participação ao líder ou informe a senha de convite." });
+      }
     }
 
     // Calcular vagas disponíveis
@@ -522,6 +538,333 @@ async function listarMinhasDivisoes(req, res) {
 }
 
 
+async function solicitarParticipacao(req, res) {
+  try {
+    const { id } = req.params;
+    const grupoId = parseInt(id);
+
+    if (isNaN(grupoId) || grupoId < 1) {
+      return res.status(400).json({ erro: "ID do grupo inválido." });
+    }
+
+    const usuarioId = req.usuario?.id ?? req.usuario?.sub;
+
+    if (!usuarioId || !/^\d+$/.test(String(usuarioId))) {
+      return res.status(401).json({ erro: "Usuário não autenticado." });
+    }
+
+    const userId = BigInt(usuarioId);
+
+    const usuarioAtual = await prisma.usuario.findUnique({
+      where: { usu_id: Number(String(usuarioId)) },
+      select: { usu_cpf: true, usu_nome: true },
+    });
+
+    if (!usuarioAtual) {
+      return res.status(404).json({ erro: "Usuário não encontrado." });
+    }
+
+    if (!usuarioAtual.usu_cpf) {
+      return res.status(403).json({
+        erro: "Complete o cadastro do seu CPF para participar das divisões.",
+      });
+    }
+
+    const grupo = await prisma.grupo.findUnique({
+      where: { gru_id: grupoId },
+      include: {
+        stream: true,
+        participacoes: { select: { usu_id: true } },
+        solicitacoes: { where: { usu_id: userId }, take: 1 },
+      },
+    });
+
+    if (!grupo) {
+      return res.status(404).json({ erro: "Grupo não encontrado." });
+    }
+
+    if (grupo.gru_visibilidade !== false) {
+      return res.status(400).json({
+        erro: "Este grupo é público. Use o botão 'Participar' para entrar.",
+      });
+    }
+
+    const jaParticipa = grupo.participacoes.some(p => BigInt(p.usu_id) === userId);
+    if (jaParticipa) {
+      return res.status(400).json({ erro: "Você já participa deste grupo." });
+    }
+
+    const existente = grupo.solicitacoes[0];
+    if (existente && existente.sol_status === "PENDENTE") {
+      return res.status(200).json({
+        mensagem: "Você já tem uma solicitação pendente para este grupo.",
+        status: "PENDENTE",
+      });
+    }
+    if (existente && existente.sol_status === "APROVADA") {
+      return res.status(200).json({
+        mensagem: "Sua solicitação já foi aprovada pelo líder.",
+        status: "APROVADA",
+      });
+    }
+
+    if (calcularVagas(grupo) <= 0) {
+      return res.status(400).json({ erro: "Este grupo não possui vagas disponíveis." });
+    }
+
+    if (existente) {
+      // Solicitação rejeitada antes: o usuário pode pedir novamente.
+      await prisma.solicitacao.update({
+        where: { sol_id: existente.sol_id },
+        data: { sol_status: "PENDENTE", sol_data: new Date() },
+      });
+    } else {
+      await prisma.solicitacao.create({
+        data: { usu_id: userId, gru_id: grupoId },
+      });
+    }
+
+    if (grupo.gru_criador_id && BigInt(grupo.gru_criador_id) !== userId) {
+      await criarNotificacao({
+        usu_id: Number(grupo.gru_criador_id),
+        tipo: "SOLICITACAO_PARTICIPACAO",
+        mensagem: `${usuarioAtual.usu_nome} quer entrar na sua divisão "${grupo.gru_nome}".`,
+        destaques: [usuarioAtual.usu_nome, grupo.gru_nome],
+        gru_id: grupoId,
+      });
+    }
+
+    return res.status(200).json({
+      mensagem: "Solicitação enviada! O líder vai analisar seu pedido.",
+      status: "PENDENTE",
+    });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ erro: "Erro interno.", detalhes: error.message });
+  }
+}
+
+async function minhaSolicitacao(req, res) {
+  try {
+    const { id } = req.params;
+    const grupoId = parseInt(id);
+
+    if (isNaN(grupoId) || grupoId < 1) {
+      return res.status(400).json({ erro: "ID do grupo inválido." });
+    }
+
+    const usuarioId = req.usuario?.id ?? req.usuario?.sub;
+    if (!usuarioId || !/^\d+$/.test(String(usuarioId))) {
+      return res.status(401).json({ erro: "Usuário não autenticado." });
+    }
+
+    const solicitacao = await prisma.solicitacao.findUnique({
+      where: {
+        usu_id_gru_id: {
+          usu_id: BigInt(usuarioId),
+          gru_id: grupoId,
+        },
+      },
+    });
+
+    return res.status(200).json({
+      status: solicitacao ? solicitacao.sol_status : null,
+    });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ erro: "Erro interno.", detalhes: error.message });
+  }
+}
+
+async function listarSolicitacoes(req, res) {
+  try {
+    const { id } = req.params;
+    const grupoId = parseInt(id);
+
+    if (isNaN(grupoId) || grupoId < 1) {
+      return res.status(400).json({ erro: "ID do grupo inválido." });
+    }
+
+    const usuarioId = req.usuario?.id ?? req.usuario?.sub;
+    if (!usuarioId || !/^\d+$/.test(String(usuarioId))) {
+      return res.status(401).json({ erro: "Usuário não autenticado." });
+    }
+
+    const grupo = await prisma.grupo.findUnique({
+      where: { gru_id: grupoId },
+      select: { gru_criador_id: true, gru_nome: true },
+    });
+
+    if (!grupo) {
+      return res.status(404).json({ erro: "Grupo não encontrado." });
+    }
+
+    if (grupo.gru_criador_id == null || BigInt(grupo.gru_criador_id) !== BigInt(usuarioId)) {
+      return res.status(403).json({ erro: "Apenas o líder pode ver as solicitações." });
+    }
+
+    const pendentes = await prisma.solicitacao.findMany({
+      where: { gru_id: grupoId, sol_status: "PENDENTE" },
+      orderBy: { sol_data: "asc" },
+      include: {
+        usuario: { select: { usu_id: true, usu_nome: true, usu_foto: true } },
+      },
+    });
+
+    return res.status(200).json({
+      solicitacoes: pendentes.map((s) => ({
+        sol_id: s.sol_id,
+        status: s.sol_status,
+        data: s.sol_data,
+        usuario: {
+          usu_id: s.usuario.usu_id.toString(),
+          usu_nome: s.usuario.usu_nome,
+          usu_foto: s.usuario.usu_foto,
+        },
+      })),
+    });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ erro: "Erro interno.", detalhes: error.message });
+  }
+}
+
+async function aprovarSolicitacao(req, res) {
+  try {
+    const { solId } = req.params;
+    const solicitacaoId = parseInt(solId);
+
+    if (isNaN(solicitacaoId) || solicitacaoId < 1) {
+      return res.status(400).json({ erro: "ID da solicitação inválido." });
+    }
+
+    const usuarioId = req.usuario?.id ?? req.usuario?.sub;
+    if (!usuarioId || !/^\d+$/.test(String(usuarioId))) {
+      return res.status(401).json({ erro: "Usuário não autenticado." });
+    }
+
+    const solicitacao = await prisma.solicitacao.findUnique({
+      where: { sol_id: solicitacaoId },
+      include: {
+        grupo: {
+          include: { participacoes: { select: { usu_id: true } }, stream: true },
+        },
+        usuario: { select: { usu_nome: true } },
+      },
+    });
+
+    if (!solicitacao) {
+      return res.status(404).json({ erro: "Solicitação não encontrada." });
+    }
+
+    const { grupo } = solicitacao;
+
+    if (grupo.gru_criador_id == null || BigInt(grupo.gru_criador_id) !== BigInt(usuarioId)) {
+      return res.status(403).json({ erro: "Apenas o líder pode aprovar solicitações." });
+    }
+
+    if (solicitacao.sol_status !== "PENDENTE") {
+      return res.status(400).json({ erro: `Esta solicitação já foi ${solicitacao.sol_status.toLowerCase()}.` });
+    }
+
+    const jaParticipa = grupo.participacoes.some(
+      (p) => BigInt(p.usu_id) === BigInt(solicitacao.usu_id),
+    );
+
+    if (!jaParticipa) {
+      if (calcularVagas(grupo) <= 0) {
+        return res.status(400).json({ erro: "Este grupo não possui vagas disponíveis." });
+      }
+
+      await prisma.participar.create({
+        data: { usu_id: solicitacao.usu_id, gru_id: grupo.gru_id },
+      });
+    }
+
+    await prisma.solicitacao.update({
+      where: { sol_id: solicitacaoId },
+      data: { sol_status: "APROVADA" },
+    });
+
+    if (BigInt(grupo.gru_criador_id ?? 0) !== BigInt(solicitacao.usu_id)) {
+      await criarNotificacao({
+        usu_id: Number(solicitacao.usu_id),
+        tipo: "SOLICITACAO_APROVADA",
+        mensagem: `Sua solicitação para entrar na divisão "${grupo.gru_nome}" foi aprovada!`,
+        destaques: [grupo.gru_nome],
+        gru_id: grupo.gru_id,
+      });
+    }
+
+    return res.status(200).json({
+      mensagem: `${solicitacao.usuario.usu_nome} agora participa da divisão "${grupo.gru_nome}".`,
+    });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ erro: "Erro interno.", detalhes: error.message });
+  }
+}
+
+async function rejeitarSolicitacao(req, res) {
+  try {
+    const { solId } = req.params;
+    const solicitacaoId = parseInt(solId);
+
+    if (isNaN(solicitacaoId) || solicitacaoId < 1) {
+      return res.status(400).json({ erro: "ID da solicitação inválido." });
+    }
+
+    const usuarioId = req.usuario?.id ?? req.usuario?.sub;
+    if (!usuarioId || !/^\d+$/.test(String(usuarioId))) {
+      return res.status(401).json({ erro: "Usuário não autenticado." });
+    }
+
+    const solicitacao = await prisma.solicitacao.findUnique({
+      where: { sol_id: solicitacaoId },
+      include: {
+        grupo: { select: { gru_criador_id: true, gru_nome: true } },
+        usuario: { select: { usu_nome: true } },
+      },
+    });
+
+    if (!solicitacao) {
+      return res.status(404).json({ erro: "Solicitação não encontrada." });
+    }
+
+    const { grupo } = solicitacao;
+
+    if (grupo.gru_criador_id == null || BigInt(grupo.gru_criador_id) !== BigInt(usuarioId)) {
+      return res.status(403).json({ erro: "Apenas o líder pode rejeitar solicitações." });
+    }
+
+    if (solicitacao.sol_status !== "PENDENTE") {
+      return res.status(400).json({ erro: `Esta solicitação já foi ${solicitacao.sol_status.toLowerCase()}.` });
+    }
+
+    await prisma.solicitacao.update({
+      where: { sol_id: solicitacaoId },
+      data: { sol_status: "REJEITADA" },
+    });
+
+    if (BigInt(grupo.gru_criador_id ?? 0) !== BigInt(solicitacao.usu_id)) {
+      await criarNotificacao({
+        usu_id: Number(solicitacao.usu_id),
+        tipo: "SOLICITACAO_REJEITADA",
+        mensagem: `Sua solicitação para entrar na divisão "${grupo.gru_nome}" não foi aceita desta vez.`,
+        destaques: [grupo.gru_nome],
+        gru_id: grupo.gru_id,
+      });
+    }
+
+    return res.status(200).json({
+      mensagem: `Solicitação de ${solicitacao.usuario.usu_nome} rejeitada.`,
+    });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ erro: "Erro interno.", detalhes: error.message });
+  }
+}
+
 module.exports = {
   criarGrupo,
   listarGrupos,
@@ -533,4 +876,9 @@ module.exports = {
   atualizarGrupo,
   deletarGrupo,
   participarGrupo,
+  solicitarParticipacao,
+  minhaSolicitacao,
+  listarSolicitacoes,
+  aprovarSolicitacao,
+  rejeitarSolicitacao,
 };

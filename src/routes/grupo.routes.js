@@ -15,6 +15,11 @@ const {
   atualizarGrupo,
   deletarGrupo,
   participarGrupo,
+  solicitarParticipacao,
+  minhaSolicitacao,
+  listarSolicitacoes,
+  aprovarSolicitacao,
+  rejeitarSolicitacao,
 } = require("../controllers/grupo.controller.js");
 
 
@@ -31,6 +36,13 @@ router.post("/grupos", autenticar, criarGrupo);
 router.get("/grupos", listarGrupos);
 router.get("/grupos/minhas-divisoes", autenticar, listarMinhasDivisoes);
 router.post("/grupos/:id/participar", autenticar, participarGrupo);
+
+// Solicitações de participação (grupos privados)
+router.post("/grupos/:id/solicitacoes", autenticar, solicitarParticipacao);
+router.get("/grupos/:id/solicitacoes/minha", autenticar, minhaSolicitacao);
+router.get("/grupos/:id/solicitacoes", autenticar, listarSolicitacoes);
+router.post("/grupos/:id/solicitacoes/:solId/aprovar", autenticar, aprovarSolicitacao);
+router.post("/grupos/:id/solicitacoes/:solId/rejeitar", autenticar, rejeitarSolicitacao);
 router.get("/grupos/:id", buscarPorId);
 router.put("/grupos/:id", atualizarGrupo);
 router.delete("/grupos/:id", deletarGrupo);

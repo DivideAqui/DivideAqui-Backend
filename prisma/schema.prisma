@@ -25,6 +25,7 @@ datasource db {
   mensalidades                               mensalidade[]
   notificacao                                notificacao[]
   participacoes                              participar[]
+  solicitacoes                               solicitacao[]
 
   @@map("usuario")
 }
@@ -65,6 +66,7 @@ model grupo {
   categoria        categoria    @relation(fields: [cat_id], references: [cat_id], onDelete: NoAction, onUpdate: NoAction)
   item             item[]
   participacoes    participar[]
+  solicitacoes     solicitacao[]
   stream           stream[]
   viagem           viagem?
   notificacoes     notificacao[]
@@ -80,6 +82,21 @@ model participar {
   usuario usuario @relation(fields: [usu_id], references: [usu_id], onDelete: NoAction, onUpdate: NoAction)
 
   @@map("participar")
+}
+
+model solicitacao {
+  sol_id     Int      @id @default(autoincrement())
+  sol_status String   @default("PENDENTE") @db.VarChar(20)
+  usu_id     BigInt
+  gru_id     Int
+  sol_data   DateTime @default(now()) @db.Timestamp(6)
+  grupo      grupo    @relation(fields: [gru_id], references: [gru_id], onDelete: Cascade, onUpdate: NoAction, map: "fk_solicitacao_grupo")
+  usuario    usuario  @relation(fields: [usu_id], references: [usu_id], onDelete: Cascade, onUpdate: NoAction, map: "fk_solicitacao_usuario")
+
+  @@unique([usu_id, gru_id])
+  @@index([gru_id, sol_status])
+  @@index([usu_id])
+  @@map("solicitacao")
 }
 
 model categoria {
