@@ -251,7 +251,11 @@ async function loginUsuario(req, res) {
 
 async function atualizarUsu(req, res) {
   try {
-    const { id } = req.params;
+    if (String(req.usuario?.id) !== String(id)) {
+  return res.status(403).json({
+    error: "Você só pode alterar seu próprio perfil.",
+  });
+}
 
     const {
       name,
