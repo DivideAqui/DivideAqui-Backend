@@ -1,5 +1,5 @@
 
-// CONTROLLER TEMPORÁRIO
+ // CONTROLLER TEMPORÁRIO
 
 const prisma = require("../libs/prisma.js");
 
@@ -68,8 +68,7 @@ function parcelaEmCentavos(valorCentavos, idsParticipantes, usuarioId) {
 function calcularResumoFinanceiro(participacoes, usuarioId) {
   const gruposUnicos = new Map();
 
-  // A tabela `participar` não impede, no schema, registros duplicados.
-  // Cada grupo só deve ser contabilizado uma vez no gráfico.
+  // Uma participação duplicada não pode aumentar os totais do gráfico.
   for (const participacao of participacoes) {
     if (participacao.grupo) {
       gruposUnicos.set(participacao.grupo.gru_id, participacao.grupo);
@@ -84,75 +83,119 @@ function calcularResumoFinanceiro(participacoes, usuarioId) {
 
   for (const grupo of gruposUnicos.values()) {
     const participantes = participantesDistintos(grupo);
-    const quantidade = participantes.size;
-    const streaming = Array.isArray(grupo.stream) ? grupo.stream[0] : grupo.stream;
-
-    // Não somar duas vezes a mesma cobrança quando há streaming e mensalidade.
-    const precoStreaming = emCentavos(streaming?.str_valor);
-    const precoMensalidade = emCentavos(grupo.mensalidade?.men_valor);
-
-    let custoIntegral = null;
-    let parcelaDoUsuario = null;
-
-    if (precoStreaming !== null) {
-      custoIntegral = precoStreaming;
-      parcelaDoUsuario = parcelaEmCentavos(custoIntegral, participantes, usuarioId);
-    } else if (precoMensalidade !== null) {
-      custoIntegral = precoMensalidade;
-      parcelaDoUsuario = parcelaEmCentavos(custoIntegral, participantes, usuarioId);
-
-      // O schema não possui valores individualizados da modalidade personalizada
-      // de mensalidade; nesses casos, usa-se uma divisão igual como estimativa.
-      if (grupo.mensalidade?.men_divisao === "Personalizada") {
-        gruposComDivisaoEstimada += 1;
-      }
-    } else if (Array.isArray(grupo.item) && grupo.item.length > 0) {
-      custoIntegral = 0;
-      parcelaDoUsuario = 0;
-      let itensValidos = true;
-
-      for (const item of grupo.item) {
-        const custoItem = emCentavos(item.ite_valor);
-        if (custoItem === null) {
-          itensValidos = false;
-          break;
-        }
-
-        const responsaveis = new Set(
-          (item.item_usuario ?? []).map((itemUsuario) => String(itemUsuario.usu_id))
-        );
-        const participantesDoItem = responsaveis.size > 0 ? responsaveis : participantes;
-        if (participantesDoItem.size === 0) {
-          itensValidos = false;
-          break;
-        }
-
-        custoIntegral += custoItem;
-        // Com responsáveis definidos, apenas eles pagam pelo item;
-        // sem responsáveis, todos os membros do grupo dividem o custo.
-        if (participantesDoItem.has(String(usuarioId))) {
-          parcelaDoUsuario += parcelaEmCentavos(
-            custoItem,
-            participantesDoItem,
-            usuarioId
-          );
-        }
-      }
-
-      if (!itensValidos) {
-        custoIntegral = null;
-        parcelaDoUsuario = null;
-      }
-    }
-
-    if (custoIntegral === null || parcelaDoUsuario === null || quantidade === 0) {
+    const usuarioParticipa = participantes.has(String(usuarioId));
+    if (!usuarioParticipa || participantes.size === 0) {
       gruposSemValor += 1;
       continue;
     }
 
+    const streaming = Array.isArray(grupo.stream)
+      ? grupo.stream[0]
+      : grupo.stream;
+
+    const precoStreaming = emCentavos(streaming?.str_valor);
+    const precoMensalidade = emCentavos(grupo.mensalidade?.men_valor);
+    const itens = Array.isArray(grupo.item) ? grupo.item : [];
+
+    // No schema, men_divisao existe na mensalidade, não no grupo.
+    // Sem mensalidade associada, assumimos divisão igualitária.
+    const divisaoPersonalizada =
+      grupo.mensalidade?.men_divisao === "Personalizada";
+
+    let custoIntegral = null;
+    let parcelaDoUsuario = null;
+    let divisaoEstimada = false;
+
+    if (divisaoPersonalizada) {
+      // O schema item_usuario identifica responsáveis por cada item,
+      // mas não guarda valores distintos para cada responsável.
+      // Atribuímos cada item somente a seus responsáveis e, quando
+      // há mais de um, dividimos igualmente entre eles (estimativa).
+      // Não usamos preço de streaming/mensalidade como alternativa,
+      // pois dividir por todos contrariaria a modalidade personalizada.
+      let custoDosItensDoUsuario = 0;
+      let parcelaDosItensDoUsuario = 0;
+      let itensDoUsuario = 0;
+      let valido = true;
+
+      for (const item of itens) {
+        const responsaveis = new Set(
+          (item.item_usuario ?? []).map((vinculo) => String(vinculo.usu_id))
+        );
+        if (!responsaveis.has(String(usuarioId))) {
+          continue;
+        }
+
+        const valor = emCentavos(item.ite_valor);
+        const parcela = valor === null
+          ? null
+          : parcelaEmCentavos(valor, responsaveis, usuarioId);
+        if (valor === null || parcela === null) {
+          valido = false;
+          break;
+        }
+
+        custoDosItensDoUsuario += valor;
+        parcelaDosItensDoUsuario += parcela;
+        itensDoUsuario += 1;
+        if (responsaveis.size > 1) divisaoEstimada = true;
+      }
+
+      if (valido && itensDoUsuario > 0) {
+        custoIntegral = custoDosItensDoUsuario;
+        parcelaDoUsuario = parcelaDosItensDoUsuario;
+      }
+    } else {
+      // Divisão igualitária: todos os participantes dividem o custo
+      // do grupo, independentemente das associações em item_usuario.
+      // Mantemos a prioridade original para não somar a mesma despesa
+      // duas vezes quando mensalidade, streaming e itens coexistem.
+      if (precoStreaming !== null) {
+        custoIntegral = precoStreaming;
+      } else if (precoMensalidade !== null) {
+        custoIntegral = precoMensalidade;
+      } else if (itens.length > 0) {
+        let somaItens = 0;
+        let valido = true;
+        for (const item of itens) {
+          const valor = emCentavos(item.ite_valor);
+          if (valor === null) {
+            valido = false;
+            break;
+          }
+          somaItens += valor;
+        }
+        if (valido) custoIntegral = somaItens;
+      }
+
+      if (custoIntegral !== null) {
+        parcelaDoUsuario = parcelaEmCentavos(
+          custoIntegral,
+          participantes,
+          usuarioId
+        );
+      }
+    }
+
+    if (custoIntegral === null || parcelaDoUsuario === null) {
+      gruposSemValor += 1;
+      continue;
+    }
+
+    // Regra de negócio: se há somente um participante no grupo, não existe
+    // economia por compartilhamento, mesmo que vínculos de itens estejam
+    // inconsistentes ou apontem para pessoas fora do grupo.
+    // O custo integral continua somando na barra azul, mas a economia é zero.
+    if (participantes.size === 1) {
+      parcelaDoUsuario = custoIntegral;
+    }
+
+    
+
     totalSozinhoCentavos += custoIntegral;
-    totalCompartilhadoCentavos += Math.min(custoIntegral, parcelaDoUsuario);
+    totalCompartilhadoCentavos += parcelaDoUsuario;
     gruposConsiderados += 1;
+    if (divisaoEstimada) gruposComDivisaoEstimada += 1;
   }
 
   return {
